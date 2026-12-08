@@ -16,6 +16,8 @@
  * must repeat the input; tasks/get only knows tasks from the same instance.
  */
 import { randomUUID } from "node:crypto";
+import { getAgentMailInbox, sendAgentMail } from "./agentmail.ts";
+import { buildHealthPayload } from "./mcp-server.ts";
 
 export const A2A_X402_EXTENSION_URI =
   "https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2";
@@ -60,13 +62,21 @@ function agentMessage(taskId: string, contextId: string, text: string, metadata?
   return { kind: "message", messageId: randomUUID(), role: "agent", taskId, contextId, parts, ...(metadata ? { metadata } : {}) };
 }
 
-function task(id: string, contextId: string, state: string, text: string, metadata?: Record<string, unknown>, data?: Record<string, unknown>): A2aTask {
+function task(
+  id: string,
+  contextId: string,
+  state: string,
+  text: string,
+  metadata?: Record<string, unknown>,
+  data?: Record<string, unknown>,
+  skillId: string = SWARM_SKILL_ID,
+): A2aTask {
   return {
     kind: "task",
     id,
     contextId,
     status: { state, timestamp: new Date().toISOString(), message: agentMessage(id, contextId, text, metadata, data) },
-    metadata: { skillId: SWARM_SKILL_ID },
+    metadata: { skillId },
   };
 }
 
@@ -138,8 +148,54 @@ export async function handleA2a(
   const taskId = message.taskId || randomUUID();
   const contextId = message.contextId || randomUUID();
   const { skillId, input } = extractInput(message);
-  if (skillId !== SWARM_SKILL_ID) {
-    return rpcResult(id, remember(task(taskId, contextId, "failed", `unknown skillId: ${skillId}`)));
+
+  if (skillId === "swarm_health") {
+    const health = buildHealthPayload(opts.origin);
+    const done: A2aTask = {
+      ...task(taskId, contextId, "completed", "Swarm health check complete.", undefined, undefined, skillId),
+      artifacts: [{ artifactId: randomUUID(), name: "swarm-health.json", parts: [{ kind: "data", data: health }] }],
+    };
+    return rpcResult(id, remember(done));
+  }
+
+  if (skillId === "agentmail_inbox") {
+    const limit =
+      typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0
+        ? Math.floor(input.limit)
+        : 20;
+    const inbox = getAgentMailInbox(limit);
+    const done: A2aTask = {
+      ...task(taskId, contextId, "completed", "AgentMail inbox read.", undefined, undefined, skillId),
+      artifacts: [{ artifactId: randomUUID(), name: "agentmail-inbox.json", parts: [{ kind: "data", data: { inbox, count: inbox.length } }] }],
+    };
+    return rpcResult(id, remember(done));
+  }
+
+  if (skillId === "agentmail_send") {
+    const to = typeof input.to === "string" ? input.to.trim() : "";
+    const subject = typeof input.subject === "string" ? input.subject.trim() : "";
+    const mailBody = typeof input.body === "string" ? input.body.trim() : "";
+    if (!to || !subject || !mailBody) {
+      return rpcResult(
+        id,
+        remember(task(taskId, contextId, "failed", "Fields 'to', 'subject', and 'body' are required non-empty strings.", undefined, undefined, skillId)),
+      );
+    }
+    const allowedPriority = new Set(["low", "normal", "high", "urgent"]);
+    const priority =
+      typeof input.priority === "string" && allowedPriority.has(input.priority)
+        ? (input.priority as "low" | "normal" | "high" | "urgent")
+        : "normal";
+    const msg = sendAgentMail({ to, subject, body: mailBody, priority });
+    const done: A2aTask = {
+      ...task(taskId, contextId, "completed", "AgentMail message dispatched.", undefined, undefined, skillId),
+      artifacts: [{ artifactId: randomUUID(), name: "agentmail-sent.json", parts: [{ kind: "data", data: msg as unknown as Record<string, unknown> }] }],
+    };
+    return rpcResult(id, remember(done));
+  }
+
+  if (skillId !== SWARM_SKILL_ID && skillId !== "evaluate_x402_credit") {
+    return rpcResult(id, remember(task(taskId, contextId, "failed", `unknown skillId: ${skillId}`, undefined, undefined, skillId)));
   }
 
   const meta = message.metadata ?? {};

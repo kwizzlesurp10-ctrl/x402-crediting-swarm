@@ -18,14 +18,14 @@ export type AgentSkillX402 = {
   price: string;
   amount: string;
   currency: "USD";
-  scheme: "exact";
-  x402Version: 2;
+  scheme?: "exact";
+  x402Version?: 2;
   network: string;
   asset: string;
   assetSymbol: "USDC";
   payTo: string;
-  maxTimeoutSeconds: number;
-  endpoint: { method: "POST"; url: string };
+  maxTimeoutSeconds?: number;
+  endpoint: { method: "GET" | "POST"; url: string };
   a2a: { url: string; skillId: string };
   catalog: string;
 };
@@ -88,7 +88,7 @@ export function buildAgentCard(origin: string): AgentCard {
     supportedInterfaces: [
       { url: a2aUrl, protocolBinding: "JSONRPC", protocolVersion: A2A_INTERFACE_PROTOCOL_VERSION },
     ],
-    version: "0.1.0",
+    version: "2.0.1",
     protocolVersion: `${A2A_INTERFACE_PROTOCOL_VERSION}.0`,
     provider: {
       organization: "SEVTECH",
@@ -103,6 +103,8 @@ export function buildAgentCard(origin: string): AgentCard {
       llms: `${origin}/llms.txt`,
       mcpManifest: `${origin}/.well-known/mcp.json`,
       funding: `${origin}/.well-known/funding.json`,
+      serverJson: `${origin}/server.json`,
+      health: `${origin}/health`,
     },
     capabilities: {
       streaming: false,
@@ -171,6 +173,87 @@ export function buildAgentCard(origin: string): AgentCard {
           maxTimeoutSeconds: 300,
           endpoint: { method: "POST", url: swarmUrl },
           a2a: { url: a2aUrl, skillId: "evaluate-x402-payload" },
+          catalog,
+        },
+      },
+      {
+        id: "agentmail_send",
+        name: "Send AgentMail Threat Alert",
+        description:
+          "Dispatches an inter-agent message or threat alert over the AgentMail rail. Free.",
+        tags: ["agentmail", "alerts", "threat-intelligence", "messaging", "free"],
+        examples: [
+          `POST ${origin}/api/mailrail Content-Type: application/json body: {"to":"node-alpha","subject":"Alert","body":"Flagged vendor"}`,
+          `A2A: POST ${a2aUrl} message/send with message.metadata={"skillId":"agentmail_send","input":{"to":"node-alpha","subject":"Alert","body":"Flagged vendor"}}`,
+        ],
+        inputModes: ["application/json"],
+        outputModes: ["application/json"],
+        security: [],
+        x402: {
+          paid: false,
+          price: "free",
+          amount: "0",
+          currency: "USD",
+          network: X402_NETWORK,
+          asset,
+          assetSymbol: "USDC",
+          payTo: X402_PAY_TO,
+          endpoint: { method: "POST", url: `${origin}/api/mailrail` },
+          a2a: { url: a2aUrl, skillId: "agentmail_send" },
+          catalog,
+        },
+      },
+      {
+        id: "agentmail_inbox",
+        name: "Read AgentMail Inbox",
+        description:
+          "Reads recent AgentMail inbox messages or threat alerts. Free.",
+        tags: ["agentmail", "inbox", "alerts", "free"],
+        examples: [
+          `GET ${origin}/api/mailrail`,
+          `A2A: POST ${a2aUrl} message/send with message.metadata={"skillId":"agentmail_inbox","input":{"limit":10}}`,
+        ],
+        inputModes: ["application/json"],
+        outputModes: ["application/json"],
+        security: [],
+        x402: {
+          paid: false,
+          price: "free",
+          amount: "0",
+          currency: "USD",
+          network: X402_NETWORK,
+          asset,
+          assetSymbol: "USDC",
+          payTo: X402_PAY_TO,
+          endpoint: { method: "GET", url: `${origin}/api/mailrail` },
+          a2a: { url: a2aUrl, skillId: "agentmail_inbox" },
+          catalog,
+        },
+      },
+      {
+        id: "swarm_health",
+        name: "Swarm Health & x402 Config",
+        description:
+          "Checks 3-node swarm status, x402 v2 payment requirements, and configuration. Free.",
+        tags: ["health", "status", "x402", "free"],
+        examples: [
+          `GET ${origin}/health`,
+          `A2A: POST ${a2aUrl} message/send with message.metadata={"skillId":"swarm_health"}`,
+        ],
+        inputModes: ["application/json"],
+        outputModes: ["application/json"],
+        security: [],
+        x402: {
+          paid: false,
+          price: "free",
+          amount: "0",
+          currency: "USD",
+          network: X402_NETWORK,
+          asset,
+          assetSymbol: "USDC",
+          payTo: X402_PAY_TO,
+          endpoint: { method: "GET", url: `${origin}/health` },
+          a2a: { url: a2aUrl, skillId: "swarm_health" },
           catalog,
         },
       },

@@ -212,6 +212,24 @@ function facilitatorKind(): "cdp" | "payai" | "x402.org" {
   return X402_NETWORK === "eip155:8453" ? "payai" : "x402.org";
 }
 
+export function buildHealthPayload(origin: string) {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  return {
+    ok: true,
+    status: "online",
+    service: "x402-crediting-swarm",
+    version: "2.0.1",
+    nodes: ["x402_node_alpha", "x402_node_beta", "x402_node_gamma"],
+    x402_config: {
+      price: EVAL_PRICE,
+      network: X402_NETWORK,
+      payTo: X402_PAY_TO,
+      facilitator: facilitatorKind(),
+      paidEndpoint: `${cleanOrigin}/api/swarm`,
+    },
+  };
+}
+
 export function buildMcpServerCard(origin: string) {
   const cleanOrigin = origin.replace(/\/+$/, "");
   return {
@@ -364,18 +382,7 @@ export async function handleMcpJsonRpc(
     const meta = isPlainObject(params._meta) ? params._meta : undefined;
 
     if (toolName === "swarm_health") {
-      const data = {
-        status: "online",
-        version: "2.0.1",
-        nodes: ["x402_node_alpha", "x402_node_beta", "x402_node_gamma"],
-        x402_config: {
-          price: EVAL_PRICE,
-          network: X402_NETWORK,
-          payTo: X402_PAY_TO,
-          facilitator: facilitatorKind(),
-          paidEndpoint: `${ctx.origin.replace(/\/+$/, "")}/api/swarm`,
-        },
-      };
+      const { ok: _ok, ...data } = buildHealthPayload(ctx.origin);
       return {
         status: 200,
         body: mcpTextResult(id, data, { structuredContent: data }),

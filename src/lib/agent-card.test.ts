@@ -8,6 +8,7 @@ describe("buildAgentCard", () => {
   it("points at the real A2A JSON-RPC endpoint", () => {
     const card = buildAgentCard(ORIGIN);
     assert.equal(card.name, "x402 Crediting Swarm");
+    assert.equal(card.version, "2.0.1");
     assert.equal(card.url, `${ORIGIN}/a2a`);
     assert.equal(card.preferredTransport, "JSONRPC");
     assert.equal(card.protocolVersion, "0.3.0");
@@ -16,6 +17,8 @@ describe("buildAgentCard", () => {
     ]);
     assert.equal(card.links.x402, `${ORIGIN}/.well-known/x402`);
     assert.equal(card.links.a2a, `${ORIGIN}/a2a`);
+    assert.equal(card.links.serverJson, `${ORIGIN}/server.json`);
+    assert.equal(card.links.health, `${ORIGIN}/health`);
     assert.equal(card.provider.organization, "SEVTECH");
     assert.equal(card.securitySchemes.x402.name, "PAYMENT-SIGNATURE");
     assert.deepEqual(card.defaultInputModes, ["application/json"]);
@@ -35,6 +38,22 @@ describe("buildAgentCard", () => {
     assert.equal(skill.x402.scheme, "exact");
     assert.equal(skill.x402.amount, priceToAtomic(skill.x402.price));
     assert.equal(skill.x402.a2a.url, `${ORIGIN}/a2a`);
+  });
+
+  it("lists all 4 skills matching the 4 MCP tools", () => {
+    const card = buildAgentCard(ORIGIN);
+    assert.equal(card.skills.length, 4);
+    assert.deepEqual(
+      card.skills.map((s) => s.id),
+      ["evaluate-x402-payload", "agentmail_send", "agentmail_inbox", "swarm_health"],
+    );
+    for (const freeId of ["agentmail_send", "agentmail_inbox", "swarm_health"]) {
+      const freeSkill = card.skills.find((s) => s.id === freeId);
+      assert.ok(freeSkill);
+      assert.equal(freeSkill.x402.paid, false);
+      assert.equal(freeSkill.x402.price, "free");
+      assert.equal(freeSkill.x402.amount, "0");
+    }
   });
 
   it("converts prices to USDC atomic units", () => {

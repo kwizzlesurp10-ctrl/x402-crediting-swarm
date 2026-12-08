@@ -22,12 +22,12 @@ export function buildOpenApiDocument(origin: string) {
     openapi: "3.1.0",
     info: {
       title: "x402 Crediting Swarm",
-      version: "1.0.0",
+      version: "2.0.1",
       description:
         "3-node swarm that scores x402 Payment Required calls and returns a GO/NO-GO credit recommendation.",
       "x-guidance": GUIDANCE,
       contact: {
-        name: "DragonandPanda / Sevtech",
+        name: "Keith S. · kwizzlesurp.com · Sevtech · Dragon&PandaDuo",
         email: "kwizzlesurp10@gmail.com",
         url: origin,
       },

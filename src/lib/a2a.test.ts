@@ -65,4 +65,27 @@ describe("handleA2a", () => {
     const t = (await handleA2a({ jsonrpc: "2.0", id: 3, method: "tasks/get", params: { id: bad.result.id } }, { origin: ORIGIN, fetchImpl })) as any;
     assert.equal(t.result.id, bad.result.id);
   });
+
+  it("supports free swarm_health, agentmail_send, agentmail_inbox, and evaluate_x402_credit alias", async () => {
+    const fetchImpl = (async () => new Response("{}", { status: 402, headers: { "PAYMENT-REQUIRED": b64(REQUIRED) } })) as unknown as typeof fetch;
+
+    const health = (await handleA2a(send({ skillId: "swarm_health" }, {}), { origin: ORIGIN, fetchImpl })) as any;
+    assert.equal(health.result.status.state, "completed");
+    assert.equal(health.result.metadata.skillId, "swarm_health");
+    assert.equal(health.result.artifacts[0].parts[0].data.version, "2.0.1");
+
+    const sent = (await handleA2a(
+      send({ skillId: "agentmail_send" }, { to: "node-alpha", subject: "Alert", body: "Test alert" }),
+      { origin: ORIGIN, fetchImpl },
+    )) as any;
+    assert.equal(sent.result.status.state, "completed");
+    assert.equal(sent.result.artifacts[0].parts[0].data.to, "node-alpha");
+
+    const inbox = (await handleA2a(send({ skillId: "agentmail_inbox" }, { limit: 5 }), { origin: ORIGIN, fetchImpl })) as any;
+    assert.equal(inbox.result.status.state, "completed");
+    assert.ok(inbox.result.artifacts[0].parts[0].data.count >= 1);
+
+    const alias = (await handleA2a(send({ skillId: "evaluate_x402_credit" }), { origin: ORIGIN, fetchImpl })) as any;
+    assert.equal(alias.result.status.state, "input-required");
+  });
 });

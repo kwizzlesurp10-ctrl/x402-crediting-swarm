@@ -1,4 +1,6 @@
-import { EVAL_PRICE, X402_NETWORK, X402_PAY_TO } from "@/lib/x402";
+import { priceToAtomic } from "./agent-card.ts";
+import { EVAL_PRICE, X402_NETWORK, X402_PAY_TO } from "./swarm-route-config.ts";
+import { usdcAssetForNetwork } from "./x402-catalog.ts";
 
 function decimalUsd(price: string): string {
   return Number(price.replace(/[^0-9.]/g, "") || "0").toFixed(6);
@@ -7,8 +9,8 @@ function decimalUsd(price: string): string {
 const GUIDANCE = `x402 Crediting Swarm scores a Payment Required call before an agent pays it.
 
 Workflow:
-1. GET /api/swarm — free catalog (price, network, payTo).
-2. POST /api/swarm with JSON { caller_id?, payload }. Unpaid probes return HTTP 402 with a PAYMENT-REQUIRED header (x402 v2). Do not expect a JSON challenge body.
+1. GET /api/swarm — free catalog (atomic amount, USDC asset, network, payTo).
+2. POST /api/swarm with JSON { caller_id?, payload }. Unpaid probes return HTTP 402 with a PAYMENT-REQUIRED header (base64 x402 v2) and a decoded x402 v2 JSON challenge body.
 3. Retry the same JSON body with a signed PAYMENT-SIGNATURE (AgentCash: npx agentcash fetch <origin>/api/swarm -m POST -b '...' --payment-network base --payment-protocol x402).
 4. On 200, read final_recommendation (GO / NO-GO / NO-GO (Caution)) and final_creditability_score (0-1000).
 
@@ -18,6 +20,8 @@ Do not send fee_paid. Payment is protocol-gated, not a client boolean.`;
 
 export function buildOpenApiDocument(origin: string) {
   const amount = decimalUsd(EVAL_PRICE);
+  const atomicAmount = priceToAtomic(EVAL_PRICE);
+  const asset = usdcAssetForNetwork(X402_NETWORK);
   return {
     openapi: "3.1.0",
     info: {
@@ -63,6 +67,11 @@ export function buildOpenApiDocument(origin: string) {
           "x-payment-info": {
             price: { mode: "fixed", currency: "USD", amount },
             protocols: [{ x402: {} }],
+            network: X402_NETWORK,
+            asset,
+            payTo: X402_PAY_TO,
+            atomicAmount,
+            maxTimeoutSeconds: 300,
           },
           requestBody: {
             required: true,
@@ -184,17 +193,65 @@ export function buildOpenApiDocument(origin: string) {
             trust_level: { type: "string" },
           },
         },
+        X402AcceptsEntry: {
+          type: "object",
+          required: ["scheme", "network", "amount", "asset", "payTo", "maxTimeoutSeconds"],
+          properties: {
+            scheme: { type: "string", enum: ["exact"], example: "exact" },
+            network: { type: "string", example: X402_NETWORK },
+            amount: {
+              type: "string",
+              description: "Atomic USDC units (6 decimals)",
+              example: atomicAmount,
+            },
+            asset: {
+              type: "string",
+              description: "ERC-20 USDC contract address on the settlement network",
+              example: asset,
+            },
+            payTo: { type: "string", example: X402_PAY_TO },
+            maxTimeoutSeconds: { type: "integer", example: 300 },
+            extra: {
+              type: "object",
+              properties: {
+                name: { type: "string", example: "USD Coin" },
+                version: { type: "string", example: "2" },
+              },
+            },
+          },
+        },
+        CatalogEntry: {
+          type: "object",
+          required: ["resource", "type", "x402Version", "accepts"],
+          properties: {
+            resource: { type: "string", format: "uri" },
+            type: { type: "string", enum: ["http"] },
+            x402Version: { type: "integer", example: 2 },
+            accepts: {
+              type: "array",
+              items: { $ref: "#/components/schemas/X402AcceptsEntry" },
+            },
+            description: { type: "string" },
+            mimeType: { type: "string", example: "application/json" },
+          },
+        },
         Catalog: {
           type: "object",
           properties: {
             name: { type: "string" },
             method: { type: "string" },
-            price: { type: "string" },
+            price: { type: "string", example: EVAL_PRICE },
+            amount: {
+              type: "string",
+              description: "Atomic USDC units (6 decimals)",
+              example: atomicAmount,
+            },
+            asset: { type: "string", example: asset },
             network: { type: "string", example: X402_NETWORK },
             payTo: { type: "string", example: X402_PAY_TO },
             facilitator: { type: "string" },
             facilitator_url: { type: "string" },
-            catalog: { type: "object" },
+            catalog: { $ref: "#/components/schemas/CatalogEntry" },
             body: { type: "object" },
           },
         },
@@ -216,8 +273,15 @@ ${origin}
 ## Discovery
 
 - OpenAPI: ${origin}/openapi.json
+- x402 Catalog: ${origin}/.well-known/x402
+- Agent Card (A2A): ${origin}/.well-known/agent-card.json
+- Agents Registry: ${origin}/.well-known/agents.json
+- Agents Permissions: ${origin}/agents.txt
+- MCP Manifest: ${origin}/.well-known/mcp.json
+- MCP Streamable HTTP: ${origin}/mcp
+- Funding Manifest: ${origin}/.well-known/funding.json
 - Catalog (free): GET ${origin}/api/swarm
-- Paid evaluation: POST ${origin}/api/swarm  (${amount} USD USDC, x402)
+- Paid evaluation: POST ${origin}/api/swarm  (${amount} USD / ${priceToAtomic(EVAL_PRICE)} atomic USDC on ${X402_NETWORK}, asset ${usdcAssetForNetwork(X402_NETWORK)})
 
 ## Agent workflow
 

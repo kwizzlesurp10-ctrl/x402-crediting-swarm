@@ -27,6 +27,8 @@ import {
   simulatedPaymentsAllowed,
 } from "@/lib/simulated-payment";
 import { populatePaymentRequiredBody } from "@/lib/x402-response";
+import { priceToAtomic } from "@/lib/agent-card";
+import { usdcAssetForNetwork } from "@/lib/x402-catalog";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -185,6 +187,8 @@ export async function GET(req: NextRequest) {
     name: "x402 Crediting Swarm",
     method: "POST",
     price: EVAL_PRICE,
+    amount: priceToAtomic(EVAL_PRICE),
+    asset: usdcAssetForNetwork(X402_NETWORK),
     network: X402_NETWORK,
     payTo: X402_PAY_TO,
     facilitator: FACILITATOR_KIND,
@@ -198,9 +202,10 @@ export async function GET(req: NextRequest) {
       swarm_eval: "POST /api/swarm",
       agentmail_send: "POST /api/mailrail",
       agentmail_inbox: "GET /api/mailrail",
-      openapi_spec: "GET /api/openapi.json",
-      mcp_manifest: "GET /.well-known/mcp.json"
-    }
+      openapi_spec: "GET /openapi.json",
+      mcp_manifest: "GET /.well-known/mcp.json",
+      x402_catalog: "GET /.well-known/x402",
+    },
   });
 }
 

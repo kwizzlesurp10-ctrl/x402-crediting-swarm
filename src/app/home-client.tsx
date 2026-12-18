@@ -29,9 +29,17 @@ import { formatPayToDisplay } from '@/lib/x402-pay-to';
 
 type HomeClientProps = {
   x402PayTo: string;
+  x402Network: string;
+  evalPrice: string;
+  simulatedAllowed: boolean;
 };
 
-export function HomeClient({ x402PayTo }: HomeClientProps) {
+export function HomeClient({
+  x402PayTo,
+  x402Network,
+  evalPrice,
+  simulatedAllowed,
+}: HomeClientProps) {
   const [activeTab, setActiveTab] = useState<'assessor' | 'agentmail' | 'protocol'>('assessor');
 
   // Swarm Assessor State
@@ -45,9 +53,10 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
     }
   }, null, 2));
 
-  const [paymentMode, setPaymentMode] = useState<'header' | 'simulated'>('simulated');
-  const [feePaid, setFeePaid] = useState(true);
-  const [customXPayment, setCustomXPayment] = useState('x402-signature-proof-0x25b8650b');
+  const [paymentMode, setPaymentMode] = useState<'header' | 'simulated'>(
+    simulatedAllowed ? 'simulated' : 'header'
+  );
+  const [customXPayment, setCustomXPayment] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [raw402Response, setRaw402Response] = useState<any>(null);
@@ -99,10 +108,6 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
     fetchSpecs();
   }, []);
 
-  const handlePayFee = () => {
-    setFeePaid(true);
-  };
-
   const handleRunEvaluation = async () => {
     setError('');
     setLoading(true);
@@ -112,9 +117,10 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
     try {
       const parsedPayload = JSON.parse(payload);
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const isSimulated = simulatedAllowed && paymentMode === 'simulated';
 
-      if (paymentMode === 'header' && customXPayment) {
-        headers['X-PAYMENT'] = customXPayment;
+      if (!isSimulated && customXPayment.trim()) {
+        headers['PAYMENT-SIGNATURE'] = customXPayment.trim();
       }
 
       const res = await fetch('/api/swarm', {
@@ -123,7 +129,7 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
         body: JSON.stringify({
           caller_id: 'agent_web_001',
           payload: parsedPayload,
-          fee_paid: paymentMode === 'simulated' ? true : undefined
+          ...(isSimulated ? { fee_paid: true } : {}),
         })
       });
 
@@ -140,9 +146,16 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
             console.error("Failed to decode payment-required header", e);
           }
         }
+        if (!parsedPr) {
+          parsedPr = await res.json().catch(() => null);
+        }
 
         setRaw402Response(parsedPr || { x402Version: 2, error: "Payment required" });
-        setError("HTTP 402 Payment Required: Micropayment header or fee payment required.");
+        setError(
+          customXPayment.trim()
+            ? "HTTP 402 Payment Required: Provided PAYMENT-SIGNATURE could not be verified."
+            : `HTTP 402 Payment Required: POST /api/swarm requires ${evalPrice} USDC on ${x402Network} via x402 v2.`
+        );
         return;
       }
 
@@ -249,8 +262,10 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
             <Sparkles className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
             <div className="space-y-2 text-xs sm:text-sm">
               <div className="flex items-center justify-between">
-                <h2 className="font-bold text-slate-200 uppercase tracking-wide text-xs">How to test & evaluate x402 calls in 3 simple steps</h2>
-                <span className="text-[11px] text-indigo-300 font-mono bg-indigo-900/30 px-2 py-0.5 rounded">Safe Sandbox</span>
+                <h2 className="font-bold text-slate-200 uppercase tracking-wide text-xs">How x402 Crediting Swarm works in 3 steps</h2>
+                <span className="text-[11px] text-indigo-300 font-mono bg-indigo-900/30 px-2 py-0.5 rounded">
+                  {simulatedAllowed ? 'Local Dev Sandbox' : `Live x402 v2 (${evalPrice} USDC)`}
+                </span>
               </div>
               <div className="grid sm:grid-cols-3 gap-3 text-slate-300 pt-1">
                 <div className="bg-slate-950/50 p-3 rounded-xl border border-slate-800/80">
@@ -263,16 +278,22 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
                 <div className="bg-slate-950/50 p-3 rounded-xl border border-slate-800/80">
                   <div className="font-semibold text-emerald-300 mb-1 flex items-center gap-1.5">
                     <span className="w-4 h-4 rounded-full bg-emerald-500 text-slate-950 font-bold text-[10px] flex items-center justify-center">2</span>
-                    Select Payment Gate
+                    Pay via x402 v2 ({evalPrice})
                   </div>
-                  <p className="text-[11px] text-slate-400">Use <strong>Simulated Fee</strong> mode (free instant run) or <strong>X-PAYMENT Header</strong> mode.</p>
+                  <p className="text-[11px] text-slate-400">
+                    {simulatedAllowed ? (
+                      <>Use <strong>Simulated Mode</strong> (local dev only) or attach a <strong>PAYMENT-SIGNATURE</strong> header.</>
+                    ) : (
+                      <>Pay <strong>{evalPrice} USDC</strong> on Base via <strong>AgentCash</strong>, <strong>x402scan</strong>, or attach a signed <strong>PAYMENT-SIGNATURE</strong> header (or probe the live 402 challenge).</>
+                    )}
+                  </p>
                 </div>
                 <div className="bg-slate-950/50 p-3 rounded-xl border border-slate-800/80">
                   <div className="font-semibold text-violet-300 mb-1 flex items-center gap-1.5">
                     <span className="w-4 h-4 rounded-full bg-violet-500 text-slate-950 font-bold text-[10px] flex items-center justify-center">3</span>
                     Review Consensus Report
                   </div>
-                  <p className="text-[11px] text-slate-400">View Node Alpha, Beta & Gamma scores + automated AgentMail threat alerts.</p>
+                  <p className="text-[11px] text-slate-400">View Node Alpha, Beta & Gamma scores + automated AgentMail threat alerts & Bazaar indexing.</p>
                 </div>
               </div>
             </div>
@@ -358,61 +379,74 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
                       <DollarSign className="w-4 h-4 text-emerald-400" />
                       x402 Payment Gate
                     </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">Evaluation fee: <strong>$0.05 / 50,000 micro-USDC</strong></p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Evaluation fee: <strong>{evalPrice} / 50,000 atomic USDC</strong> ({x402Network})
+                    </p>
                   </div>
 
-                  <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
-                    <button
-                      onClick={() => setPaymentMode('simulated')}
-                      className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-all ${
-                        paymentMode === 'simulated'
-                          ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-bold shadow'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Simulated Mode
-                    </button>
-                    <button
-                      onClick={() => setPaymentMode('header')}
-                      className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-all ${
-                        paymentMode === 'header'
-                          ? 'bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-bold shadow'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      X-PAYMENT Header
-                    </button>
-                  </div>
+                  {simulatedAllowed ? (
+                    <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                      <button
+                        onClick={() => setPaymentMode('simulated')}
+                        className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-all ${
+                          paymentMode === 'simulated'
+                            ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-bold shadow'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Local Simulated
+                      </button>
+                      <button
+                        onClick={() => setPaymentMode('header')}
+                        className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-all ${
+                          paymentMode === 'header'
+                            ? 'bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-bold shadow'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        PAYMENT-SIGNATURE
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-xs font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/30 px-3 py-1.5 rounded-lg">
+                      Requires x402 Payment
+                    </span>
+                  )}
                 </div>
 
-                {paymentMode === 'header' ? (
-                  <div className="space-y-2 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
+                {!simulatedAllowed || paymentMode === 'header' ? (
+                  <div className="space-y-3 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
                     <label className="text-xs text-slate-300 font-medium flex items-center gap-1.5">
                       <Key className="w-3.5 h-3.5 text-indigo-400" />
-                      X-PAYMENT / PAYMENT-SIGNATURE Header Value:
+                      PAYMENT-SIGNATURE Header (optional — leave blank to inspect 402):
                     </label>
                     <input
                       type="text"
                       value={customXPayment}
                       onChange={(e) => setCustomXPayment(e.target.value)}
-                      placeholder="e.g. x402-signature-proof-0x..."
+                      placeholder="Paste base64 x402 v2 PAYMENT-SIGNATURE payload..."
                       className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-indigo-200 focus:outline-none focus:border-indigo-500"
                     />
-                    <p className="text-[11px] text-slate-400">
-                      💡 <em>Tip: Clear this header value to test the server's HTTP 402 Payment Required response.</em>
-                    </p>
+                    <div className="text-[11px] text-slate-400 space-y-1.5">
+                      <p>
+                        Production <code className="text-indigo-300">POST /api/swarm</code> is strictly x402-gated ({evalPrice} USDC on Base). Run with AgentCash to auto-sign and settle:
+                      </p>
+                      <pre className="bg-slate-900/90 border border-slate-800 rounded-lg p-2 text-[10px] font-mono text-emerald-300 overflow-x-auto">
+{`npx agentcash@latest fetch https://x402-crediting-swarm.vercel.app/api/swarm -m POST --payment-network base --payment-protocol x402 -b '{"payload":{"endpoint_url":"https://api.example/v1"}}'`}
+                      </pre>
+                    </div>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between p-3.5 bg-slate-950/80 border border-slate-800 rounded-xl">
                     <div className="space-y-0.5">
-                      <div className="text-xs font-semibold text-slate-200">Sandbox Auto-Pay Enabled</div>
+                      <div className="text-xs font-semibold text-slate-200">Local Dev Bypass Active</div>
                       <div className="text-[11px] text-emerald-400 flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        No real crypto required — instant evaluation
+                        Local development only — disabled on production
                       </div>
                     </div>
                     <span className="text-xs font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 px-3 py-1.5 rounded-lg">
-                      Free Sandbox Mode
+                      Local Dev Mode
                     </span>
                   </div>
                 )}
@@ -436,23 +470,38 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
                 ) : (
                   <>
                     <Zap className="w-5 h-5 text-amber-300 fill-amber-300" />
-                    <span>Run Swarm Threat Assessment</span>
+                    <span>
+                      {simulatedAllowed && paymentMode === 'simulated'
+                        ? 'Run Local Swarm Threat Assessment'
+                        : customXPayment.trim()
+                          ? `Submit Signed Payment & Evaluate (${evalPrice})`
+                          : `Probe Live x402 402 Challenge (${evalPrice} Required)`}
+                    </span>
                   </>
                 )}
               </button>
 
-              {/* Error Box */}
+              {/* Error / 402 Challenge Box */}
               {error && (
-                <div className="p-4 bg-rose-950/40 border border-rose-800/50 rounded-2xl text-rose-200 text-xs flex items-start gap-3 shadow-lg">
-                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
-                  <div className="space-y-2">
+                <div className={`p-4 rounded-2xl text-xs flex items-start gap-3 shadow-lg border ${
+                  raw402Response && !customXPayment.trim()
+                    ? 'bg-indigo-950/40 border-indigo-700/50 text-indigo-100'
+                    : 'bg-rose-950/40 border-rose-800/50 text-rose-200'
+                }`}>
+                  {raw402Response && !customXPayment.trim() ? (
+                    <Info className="w-5 h-5 shrink-0 mt-0.5 text-indigo-400" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
+                  )}
+                  <div className="space-y-2 min-w-0 flex-1">
                     <div className="font-semibold text-slate-100">{error}</div>
                     {raw402Response && (
-                      <div className="space-y-1 font-mono text-[11px] bg-slate-950/90 p-3 rounded-xl border border-rose-900/50 text-slate-300">
+                      <div className="space-y-1 font-mono text-[11px] bg-slate-950/90 p-3 rounded-xl border border-slate-800 text-slate-300 break-all">
                         <div><strong>x402Version:</strong> {raw402Response.x402Version || 2}</div>
+                        <div><strong>Network:</strong> {raw402Response.accepts?.[0]?.network || raw402Response.network || x402Network}</div>
+                        <div><strong>Asset (USDC):</strong> {raw402Response.accepts?.[0]?.asset || "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}</div>
+                        <div><strong>Amount:</strong> {raw402Response.accepts?.[0]?.amount ? `${raw402Response.accepts[0].amount} atomic (${evalPrice} USDC)` : evalPrice}</div>
                         <div><strong>PayTo:</strong> {raw402Response.accepts?.[0]?.payTo || raw402Response.payTo || x402PayTo}</div>
-                        <div><strong>Price:</strong> {raw402Response.accepts?.[0]?.price || (raw402Response.accepts?.[0]?.amount ? `$${(Number(raw402Response.accepts[0].amount) / 1000000).toFixed(2)} USD (${raw402Response.accepts[0].amount} micro-USDC)` : "$0.05")}</div>
-                        <div><strong>Network:</strong> {raw402Response.accepts?.[0]?.network || raw402Response.network || "eip155:84532"}</div>
                       </div>
                     )}
                   </div>
@@ -762,7 +811,7 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-1">
                   <div className="text-slate-500 text-[11px]">Network (CAIP-2)</div>
-                  <div className="text-indigo-300 font-bold">eip155:8453 (Base Mainnet)</div>
+                  <div className="text-indigo-300 font-bold">{x402Network}</div>
                 </div>
                 <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-1">
                   <div className="text-slate-500 text-[11px]">PayTo Receiver Address</div>
@@ -770,8 +819,18 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
                 </div>
                 <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-1">
                   <div className="text-slate-500 text-[11px]">Price / Token Asset</div>
-                  <div className="text-indigo-300 font-bold">$0.05 / USDC (Base)</div>
+                  <div className="text-indigo-300 font-bold">{evalPrice} / USDC (50,000 atomic)</div>
                 </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2 text-[11px] font-mono">
+                <a href="/.well-known/x402" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-indigo-300 hover:border-indigo-500">/.well-known/x402</a>
+                <a href="/.well-known/funding.json" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-indigo-300 hover:border-indigo-500">/.well-known/funding.json</a>
+                <a href="/.well-known/agent-card.json" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-indigo-300 hover:border-indigo-500">/.well-known/agent-card.json</a>
+                <a href="/.well-known/agents.json" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-indigo-300 hover:border-indigo-500">/.well-known/agents.json</a>
+                <a href="/agents.txt" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-indigo-300 hover:border-indigo-500">/agents.txt</a>
+                <a href="/llms.txt" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-indigo-300 hover:border-indigo-500">/llms.txt</a>
+                <a href="https://www.x402scan.com" target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-emerald-300 hover:border-emerald-500">x402scan / Bazaar</a>
               </div>
             </section>
 
@@ -780,7 +839,7 @@ export function HomeClient({ x402PayTo }: HomeClientProps) {
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
                     <FileCode className="w-4 h-4 text-indigo-400" />
-                    OpenAPI 3.0 Spec Preview
+                    OpenAPI 3.1 Spec Preview
                   </h3>
                   <a href="/openapi.json" target="_blank" className="text-[11px] text-indigo-400 hover:underline">Full JSON</a>
                 </div>

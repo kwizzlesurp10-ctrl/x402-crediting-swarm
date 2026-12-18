@@ -99,6 +99,8 @@ export function buildAgentCard(origin: string): AgentCard {
       a2a: a2aUrl,
       x402: catalog,
       agentCard: `${origin}/.well-known/agent-card.json`,
+      agentsJson: `${origin}/.well-known/agents.json`,
+      agentsTxt: `${origin}/agents.txt`,
       openapi: `${origin}/openapi.json`,
       llms: `${origin}/llms.txt`,
       mcpManifest: `${origin}/.well-known/mcp.json`,

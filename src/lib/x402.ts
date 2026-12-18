@@ -17,6 +17,7 @@ import {
   IndexingFacilitatorClient,
   registerDiscoveryBackfill,
 } from "@/lib/indexing-facilitator";
+import { buildCatalogEntry } from "@/lib/x402-catalog";
 
 export {
   DEFAULT_PAY_TO,
@@ -76,20 +77,4 @@ export function getResourceServer(): x402ResourceServer {
   return server;
 }
 
-export function catalogEntry(resourceUrl: string) {
-  return {
-    resource: resourceUrl,
-    type: "http",
-    x402Version: 2,
-    accepts: [
-      {
-        scheme: "exact",
-        network: X402_NETWORK,
-        price: EVAL_PRICE,
-        payTo: X402_PAY_TO,
-      },
-    ],
-    description: SWARM_ROUTE_CONFIG.description,
-    mimeType: "application/json",
-  };
-}
+export const catalogEntry = buildCatalogEntry;

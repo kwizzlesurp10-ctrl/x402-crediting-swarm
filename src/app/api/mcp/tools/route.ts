@@ -45,7 +45,8 @@ export async function POST(req: NextRequest) {
     }
 
     return corsJson({ error: `Tool '${name}' execution requires HTTP POST to /api/swarm with valid x402 payment header.` }, 400);
-  } catch (err: any) {
-    return corsJson({ error: err.message || "Failed to execute tool" }, 500);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to execute tool";
+    return corsJson({ error: message }, 500);
   }
 }

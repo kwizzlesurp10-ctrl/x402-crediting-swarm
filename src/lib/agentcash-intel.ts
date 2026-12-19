@@ -1,8 +1,11 @@
 import "server-only";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { mapWithConcurrency } from "@/lib/swarm-evaluator";
 
 const execFileAsync = promisify(execFile);
+const AGENTCASH_TIMEOUT_MS = 3_000;
+const AGENTCASH_CONCURRENCY = 2;
 
 export type IntelCall = {
   source: string;
@@ -60,7 +63,7 @@ async function agentcashFetch(opts: {
 
   try {
     const { stdout } = await execFileAsync("npx", args, {
-      timeout: 3_000,
+      timeout: AGENTCASH_TIMEOUT_MS,
       maxBuffer: 2_000_000,
       env: process.env,
     });
@@ -167,14 +170,13 @@ export async function gatherAgentcashIntel(payload: Payload): Promise<AgentcashI
   }
 
   try {
-    const calls = await Promise.race([
-      Promise.all(jobs.map((job) => job())),
-      new Promise<IntelCall[]>((resolve) =>
-        setTimeout(() => resolve([]), 2500)
-      ),
-    ]);
+    const calls = await mapWithConcurrency(
+      jobs,
+      AGENTCASH_CONCURRENCY,
+      (job): Promise<IntelCall> => job(),
+    );
     return { funded: calls.some((c) => c.ok), calls };
-  } catch (e) {
+  } catch {
     return { funded: false, calls: [] };
   }
 }

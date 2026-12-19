@@ -7,7 +7,7 @@ export interface AgentMailMessage {
   body: string;
   timestamp: string;
   priority: 'low' | 'normal' | 'high' | 'urgent';
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface AgentMailThread {
@@ -40,7 +40,7 @@ export function sendAgentMail(params: {
   body: string;
   thread_id?: string;
   priority?: 'low' | 'normal' | 'high' | 'urgent';
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }): AgentMailMessage {
   const message: AgentMailMessage = {
     id: `mail_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,

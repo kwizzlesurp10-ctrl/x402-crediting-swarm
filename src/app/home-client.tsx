@@ -162,7 +162,9 @@ export function HomeClient({
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.error || data.message || "Failed to evaluate");
+        const responseError =
+          typeof data.error === 'string' ? data.error : data.error?.message;
+        throw new Error(responseError || data.message || "Failed to evaluate");
       }
 
       setResult(data);

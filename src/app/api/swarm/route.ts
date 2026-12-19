@@ -1,7 +1,6 @@
 import { generateText, gateway, Output } from "ai";
 import { NextRequest, NextResponse } from "next/server";
 import { withX402 } from "@x402/next";
-import { z } from "zod";
 import {
   EVAL_PRICE,
   FACILITATOR_KIND,
@@ -29,6 +28,17 @@ import {
 import { populatePaymentRequiredBody } from "@/lib/x402-response";
 import { priceToAtomic } from "@/lib/agent-card";
 import { usdcAssetForNetwork } from "@/lib/x402-catalog";
+import {
+  aggregateNodeReports,
+  evaluateNodeWithFallback,
+  mapWithConcurrency,
+  NodeNames,
+  ReportSchema,
+  SwarmRequestSchema,
+  type NodeName,
+  type NodeReport,
+  type SwarmPayload,
+} from "@/lib/swarm-evaluator";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -58,78 +68,17 @@ Your primary function is to protect agentic clients from fraudulent micropayment
     - Clearly state the Credit Score and a definitive "GO/NO-GO" recommendation.
     - Highlight any specific red flags or anomalies detected.`;
 
-const ReportSchema = z.object({
-  score: z.number().min(0).max(1000),
-  recommendation: z.string(),
-  flags: z.array(z.string()),
-  trust_level: z.string(),
-});
-
-type NodeReport = z.infer<typeof ReportSchema> & { node: string };
-
 const SWARM_MODEL =
   process.env.SWARM_MODEL ?? "google/gemini-3.8-flash";
-
-function runHeuristicNode(nodeName: string, payload: any): NodeReport {
-  const fulfillment = payload?.vendor_history?.fulfillment_rate ?? 0.95;
-  const disputeRatio = payload?.vendor_history?.dispute_ratio ?? 0.01;
-  const amountSats = payload?.requested_amount_sats ?? 500;
-  const endpointUrl = payload?.endpoint_url || "";
-
-  let baseScore = Math.round(fulfillment * 900 - disputeRatio * 1500);
-  const flags: string[] = [];
-
-  if (disputeRatio > 0.05) {
-    flags.push(`High vendor dispute ratio: ${(disputeRatio * 100).toFixed(1)}%`);
-    baseScore -= 150;
-  }
-  if (fulfillment < 0.90) {
-    flags.push(`Sub-par fulfillment rate: ${(fulfillment * 100).toFixed(1)}%`);
-    baseScore -= 100;
-  }
-  if (amountSats > 10000) {
-    flags.push(`Abnormally high micropayment request: ${amountSats} Sats`);
-    baseScore -= 200;
-  }
-  if (endpointUrl && !endpointUrl.startsWith("https://")) {
-    flags.push("Insecure HTTP endpoint URL detected");
-    baseScore -= 300;
-  }
-
-  if (nodeName === "x402_node_alpha") {
-    baseScore += 20;
-  } else if (nodeName === "x402_node_beta") {
-    baseScore -= 10;
-  } else if (nodeName === "x402_node_gamma") {
-    baseScore += 5;
-  }
-
-  const finalScore = Math.max(0, Math.min(1000, baseScore));
-  let rec = "GO";
-  let trust = "High Trust (Safe to auto-pay)";
-  if (finalScore < 500) {
-    rec = "NO-GO";
-    trust = "Low Trust / Fraud Risk (DO NOT PAY)";
-  } else if (finalScore < 800) {
-    rec = "NO-GO (Caution)";
-    trust = "Moderate Trust (User confirmation recommended)";
-  }
-
-  return {
-    node: nodeName,
-    score: finalScore,
-    recommendation: rec,
-    flags,
-    trust_level: trust,
-  };
-}
+const MODEL_TIMEOUT_MS = 12_000;
+const MODEL_CONCURRENCY = 2;
 
 async function runNode(
-  nodeName: string,
-  payload: unknown,
+  nodeName: NodeName,
+  payload: SwarmPayload,
   intel: AgentcashIntel,
 ): Promise<NodeReport> {
-  try {
+  return evaluateNodeWithFallback(nodeName, payload, async (): Promise<unknown> => {
     const { output } = await generateText({
       model: gateway(SWARM_MODEL),
       system: `${swarmSystemPrompt}\n\nYou are acting as: ${nodeName}
@@ -142,6 +91,7 @@ ${JSON.stringify(payload, null, 2)}
 AgentCash live intel:
 ${formatIntelForPrompt(intel)}`,
       output: Output.object({ schema: ReportSchema }),
+      abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
       providerOptions: {
         gateway: {
           models: [
@@ -152,13 +102,8 @@ ${formatIntelForPrompt(intel)}`,
         },
       },
     });
-    if (output) {
-      return { node: nodeName, ...output };
-    }
-  } catch (err) {
-    console.warn(`[Swarm] Model execution for ${nodeName} unavailable, utilizing heuristic assessment:`, err);
-  }
-  return runHeuristicNode(nodeName, payload);
+    return output;
+  });
 }
 
 function corsJson(data: unknown, init?: ResponseInit) {
@@ -209,85 +154,82 @@ export async function GET(req: NextRequest) {
   });
 }
 
-async function evaluate(req: NextRequest): Promise<NextResponse> {
+async function evaluateBody(rawBody: unknown): Promise<NextResponse> {
   try {
-    const body = (await req.json().catch(() => ({}))) as {
-      payload?: unknown;
-      caller_id?: string;
-    };
-    const payload = body?.payload;
-    const callerId = body?.caller_id ?? "anonymous";
-
-    if (!payload || typeof payload !== "object") {
+    const parsedRequest = SwarmRequestSchema.safeParse(rawBody);
+    if (!parsedRequest.success) {
       return corsJson(
         {
-          error:
-            "JSON body must include a `payload` object (the x402 call + vendor metadata to score).",
+          error: {
+            code: "INVALID_REQUEST",
+            message:
+              "JSON body must include a valid `payload` object for swarm credit validation.",
+            details: parsedRequest.error.issues.map((issue) => ({
+              path: issue.path.join("."),
+              message: issue.message,
+            })),
+          },
         },
         { status: 400 },
       );
     }
 
-    const intel = await gatherAgentcashIntel(payload as {
-      endpoint_url?: unknown;
-      payTo?: unknown;
-      pay_to?: unknown;
-    });
+    const { payload } = parsedRequest.data;
+    const callerId = parsedRequest.data.caller_id ?? "anonymous";
+    const intel = await gatherAgentcashIntel(payload);
 
-    const nodes = ["x402_node_alpha", "x402_node_beta", "x402_node_gamma"];
-    const results = await Promise.all(
-      nodes.map((node) => runNode(node, payload, intel)),
+    const results = await mapWithConcurrency(
+      NodeNames,
+      MODEL_CONCURRENCY,
+      (node): Promise<NodeReport> => runNode(node, payload, intel),
     );
-
-    const totalScore = results.reduce((acc, curr) => acc + curr.score, 0);
-    const averageScore = Math.floor(totalScore / results.length);
-
-    let finalRecommendation = "NO-GO";
-    let trustLevel = "Low Trust / Fraud Risk (DO NOT PAY)";
-
-    if (averageScore >= 800) {
-      finalRecommendation = "GO";
-      trustLevel = "High Trust (Safe to auto-pay)";
-    } else if (averageScore >= 500) {
-      finalRecommendation = "NO-GO (Caution)";
-      trustLevel = "Moderate Trust (User confirmation recommended)";
-    }
-
-    const allFlags = Array.from(new Set(results.flatMap((r) => r.flags)));
+    const aggregate = aggregateNodeReports(results);
 
     // Auto-dispatch AgentMail Threat Alert on score < 500
-    if (averageScore < 500) {
-      const endpoint = (payload as any)?.endpoint_url || "unknown endpoint";
+    if (aggregate.score < 500) {
+      const endpoint = payload.endpoint_url ?? "unknown endpoint";
       sendAgentMail({
         from: "swarm_postmaster@x402-crediting-swarm.vercel.app",
         to: callerId || "all-agents@x402-mcp",
-        subject: `🚨 CRITICAL THREAT ALERT: High Fraud Risk (Score ${averageScore}/1000)`,
-        body: `x402 Crediting Swarm evaluation for vendor endpoint '${endpoint}' returned NO-GO due to risk flags: ${allFlags.join('; ') || 'High risk profile'}.`,
+        subject: `🚨 CRITICAL THREAT ALERT: High Fraud Risk (Score ${aggregate.score}/1000)`,
+        body: `x402 Crediting Swarm evaluation for vendor endpoint '${endpoint}' returned NO-GO due to risk flags: ${aggregate.flags.join("; ") || "High risk profile"}.`,
         priority: "urgent",
         metadata: {
-          score: averageScore,
-          recommendation: finalRecommendation,
-          flags: allFlags,
-          payload
-        }
+          score: aggregate.score,
+          recommendation: aggregate.recommendation,
+          flags: aggregate.flags,
+          payload,
+        },
       });
     }
 
     return corsJson({
       status: "success",
       caller_id: callerId,
-      final_creditability_score: averageScore,
-      final_recommendation: finalRecommendation,
-      trust_level: trustLevel,
-      aggregated_flags: allFlags,
+      final_creditability_score: aggregate.score,
+      final_recommendation: aggregate.recommendation,
+      trust_level: aggregate.trustLevel,
+      aggregated_flags: aggregate.flags,
       node_reports: results,
       agentcash_intel: intel,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    console.error(err);
-    return corsJson({ error: message }, { status: 500 });
+    console.error("[Swarm] Evaluation failed:", err);
+    return corsJson(
+      {
+        error: {
+          code: "EVALUATION_FAILED",
+          message: "The swarm could not complete the evaluation.",
+        },
+      },
+      { status: 500 },
+    );
   }
+}
+
+async function evaluate(req: NextRequest): Promise<NextResponse> {
+  const rawBody = await req.json().catch(() => null);
+  return evaluateBody(rawBody);
 }
 
 const paidPost = withX402(
@@ -296,7 +238,7 @@ const paidPost = withX402(
   getResourceServer(),
 );
 
-export async function POST(req: NextRequest) {
+export async function POST(req: NextRequest): Promise<Response> {
   // Demo-only bypass (fee_paid / "simulated" header). Disabled on Vercel
   // production so it cannot be used to skip payment; see simulated-payment.ts.
   if (
@@ -307,10 +249,16 @@ export async function POST(req: NextRequest) {
     })
   ) {
     try {
-      const body = await req.clone().json().catch(() => ({}));
+      const body = await req.clone().json().catch(() => null);
       const paymentHeader = req.headers.get("x-payment") || req.headers.get("payment-signature");
       if (isSimulatedPaymentRequest(body, paymentHeader)) {
-        return evaluate(rewriteRequestToPublicOrigin(req));
+        const sanitized =
+          body && typeof body === "object"
+            ? (({ fee_paid: _fp, feePaid: _fP, ...rest }) => rest)(
+                body as Record<string, unknown>,
+              )
+            : body;
+        return evaluateBody(sanitized);
       }
     } catch {
       // Fall back to paidPost

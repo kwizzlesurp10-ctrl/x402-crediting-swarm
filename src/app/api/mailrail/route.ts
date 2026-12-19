@@ -73,7 +73,8 @@ export async function POST(req: NextRequest) {
     });
 
     return corsJson({ status: "success", message });
-  } catch (err: any) {
-    return corsJson({ error: err.message || "Failed to process AgentMail request" }, 500);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to process AgentMail request";
+    return corsJson({ error: message }, 500);
   }
 }
